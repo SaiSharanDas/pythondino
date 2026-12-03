@@ -1,0 +1,265 @@
+pip install pygame -------> in cmd prompt (type- python3 -m pip install pygame) (game engine)
+
+import random
+import sys
+import pygame
+
+pygame.init()
+
+# Screen configuration
+WIDTH, HEIGHT = 800, 300
+GROUND_Y = 240
+FPS = 60
+
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("Offline Dino Run")
+clock = pygame.time.Clock()
+
+# Colors (classic Chrome dino palette)
+BG_COLOR = (247, 247, 247)
+DINO_COLOR = (83, 83, 83)
+CACTUS_COLOR = (60, 120, 60)
+BIRD_COLOR = (90, 90, 110)
+GROUND_COLOR = (120, 120, 120)
+TEXT_COLOR = (83, 83, 83)
+
+font = pygame.font.SysFont("monospace", 20, bold=True)
+game_over_font = pygame.font.SysFont("monospace", 28, bold=True)
+
+
+class Dino:
+    NORMAL_W, NORMAL_H = 40, 46
+    DUCK_W, DUCK_H = 54, 28
+    GRAVITY = 0.85
+    JUMP_VELOCITY = -14.5
+
+    def __init__(self):
+        self.x = 70
+        self.y = float(GROUND_Y - self.NORMAL_H)
+        self.vy = 0.0
+        self.on_ground = True
+        self.ducking = False
+        self.leg_timer = 0
+        self.leg_frame = 0
+
+    @property
+    def rect(self):
+        w = self.DUCK_W if (self.ducking and self.on_ground) else self.NORMAL_W
+        h = self.DUCK_H if (self.ducking and self.on_ground) else self.NORMAL_H
+        return pygame.Rect(self.x, int(self.y), w, h)
+
+    def jump(self):
+        if self.on_ground:
+            self.vy = self.JUMP_VELOCITY
+            self.on_ground = False
+            self.ducking = False
+
+    def set_duck(self, is_ducking):
+        self.ducking = is_ducking
+        # Fast-fall if pressed while airborne
+        if is_ducking and not self.on_ground and self.vy < 6:
+            self.vy = 6
+
+    def update(self):
+        if not self.on_ground:
+            self.vy += self.GRAVITY
+            self.y += self.vy
+            ground_top = GROUND_Y - self.NORMAL_H
+            if self.y >= ground_top:
+                self.y = float(ground_top)
+                self.vy = 0.0
+                self.on_ground = True
+        else:
+            current_h = self.DUCK_H if self.ducking else self.NORMAL_H
+            self.y = float(GROUND_Y - current_h)
+
+        self.leg_timer += 1
+        if self.leg_timer >= 6:
+            self.leg_timer = 0
+            self.leg_frame = 1 - self.leg_frame
+
+    def draw(self, surface):
+        r = self.rect
+        # Body
+        pygame.draw.rect(surface, DINO_COLOR, r, border_radius=4)
+
+        if self.ducking and self.on_ground:
+            # Head extended forward while ducking
+            pygame.draw.rect(
+                surface, DINO_COLOR, (r.right - 14, r.y - 4, 18, 16), border_radius=3
+            )
+            pygame.draw.circle(surface, BG_COLOR, (r.right - 2, r.y + 2), 2)
+        else:
+            # Head & eye
+            pygame.draw.rect(
+                surface, DINO_COLOR, (r.x + 12, r.y - 14, 24, 18), border_radius=4
+            )
+            pygame.draw.circle(surface, BG_COLOR, (r.x + 30, r.y - 9), 2)
+
+        # Animated legs
+        leg_y = GROUND_Y - 6
+        if self.on_ground:
+            if self.leg_frame == 0:
+                pygame.draw.rect(surface, DINO_COLOR, (r.x + 8, leg_y, 7, 6))
+            else:
+                pygame.draw.rect(surface, DINO_COLOR, (r.x + 22, leg_y, 7, 6))
+        else:
+            pygame.draw.rect(surface, DINO_COLOR, (r.x + 10, r.y + r.height - 4, 7, 6))
+            pygame.draw.rect(surface, DINO_COLOR, (r.x + 22, r.y + r.height - 4, 7, 6))
+
+
+class Obstacle:
+    def __init__(self, speed, score):
+        self.speed = speed
+        kind = "cactus"
+        if score > 250 and random.random() < 0.3:
+            kind = "bird"
+
+        self.kind = kind
+        self.wing_timer = 0
+        self.wing_up = True
+
+        if kind == "cactus":
+            cluster = random.choice([1, 2, 3])
+            w = 18 * cluster + 4 * (cluster - 1)
+            h = random.choice([34, 46, 54])
+            self.rect = pygame.Rect(WIDTH + 20, GROUND_Y - h, w, h)
+            self.cluster = cluster
+        else:
+            # Flying obstacle at high or mid height
+            altitude = random.choice([GROUND_Y - 72, GROUND_Y - 42])
+            self.rect = pygame.Rect(WIDTH + 20, altitude, 42, 24)
+
+    def update(self):
+        self.rect.x -= int(self.speed)
+        if self.kind == "bird":
+            self.wing_timer += 1
+            if self.wing_timer >= 8:
+                self.wing_timer = 0
+                self.wing_up = not self.wing_up
+
+    def draw(self, surface):
+        if self.kind == "cactus":
+            step = 22
+            for i in range(self.cluster):
+                cx = self.rect.x + i * step
+                pygame.draw.rect(
+                    surface, CACTUS_COLOR, (cx + 5, self.rect.y, 8, self.rect.height), border_radius=3
+                )
+                # Side arms
+                arm_y = self.rect.y + self.rect.height // 3
+                pygame.draw.rect(
+                    surface, CACTUS_COLOR, (cx, arm_y, 6, 12), border_radius=2
+                )
+                pygame.draw.rect(
+                    surface, CACTUS_COLOR, (cx + 12, arm_y - 4, 6, 12), border_radius=2
+                )
+        else:
+            r = self.rect
+            # Beak and body
+            pygame.draw.polygon(
+                surface, BIRD_COLOR, [(r.x, r.y + 12), (r.x + 12, r.y + 8), (r.x + 12, r.y + 16)]
+            )
+            pygame.draw.rect(surface, BIRD_COLOR, (r.x + 10, r.y + 8, 24, 10), border_radius=4)
+            # Wing
+            wing_y = r.y if self.wing_up else r.y + 14
+            pygame.draw.rect(surface, BIRD_COLOR, (r.x + 16, wing_y, 12, 6), border_radius=2)
+
+
+def draw_ground(surface, offset):
+    pygame.draw.line(surface, GROUND_COLOR, (0, GROUND_Y), (WIDTH, GROUND_Y), 2)
+    for x in range(-offset, WIDTH, 28):
+        pygame.draw.rect(surface, GROUND_COLOR, (x, GROUND_Y + 6, 8, 2))
+        pygame.draw.rect(surface, GROUND_COLOR, (x + 14, GROUND_Y + 13, 5, 2))
+
+
+def main():
+    high_score = 0
+
+    while True:
+        dino = Dino()
+        obstacles = []
+        speed = 6.5
+        score_float = 0.0
+        ground_offset = 0
+        spawn_timer = random.randint(45, 85)
+        game_over = False
+
+        while True:
+            clock.tick(FPS)
+
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    pygame.quit()
+                    sys.exit()
+
+                if event.type == pygame.KEYDOWN:
+                    if not game_over:
+                        if event.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
+                            dino.jump()
+                        elif event.key in (pygame.K_DOWN, pygame.K_s):
+                            dino.set_duck(True)
+                    else:
+                        if event.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_r, pygame.K_RETURN):
+                            # Restart outer loop
+                            break
+
+                if event.type == pygame.KEYUP:
+                    if event.key in (pygame.K_DOWN, pygame.K_s):
+                        dino.set_duck(False)
+            else:
+                # Only runs if inner event loop didn't break to restart
+                if not game_over:
+                    score_float += speed * 0.035
+                    score = int(score_float)
+                    if score > high_score:
+                        high_score = score
+
+                    # Gradually ramp up speed
+                    speed = min(14.5, 6.5 + score * 0.004)
+                    ground_offset = (ground_offset + int(speed)) % 28
+
+                    dino.update()
+
+                    spawn_timer -= 1
+                    if spawn_timer <= 0:
+                        obstacles.append(Obstacle(speed, score))
+                        min_gap = max(36, int(75 - (speed - 6.5) * 4))
+                        spawn_timer = random.randint(min_gap, min_gap + 40)
+
+                    dino_hitbox = dino.rect.inflate(-8, -6)
+                    for obs in obstacles:
+                        obs.speed = speed
+                        obs.update()
+                        if dino_hitbox.colliderect(obs.rect.inflate(-6, -6)):
+                            game_over = True
+
+                    obstacles = [obs for obs in obstacles if obs.rect.right > -30]
+
+                # Render frame
+                screen.fill(BG_COLOR)
+                draw_ground(screen, ground_offset)
+                for obs in obstacles:
+                    obs.draw(screen)
+                dino.draw(screen)
+
+                score_text = font.render(
+                    f"HI {int(high_score):05d}  {int(score_float):05d}", True, TEXT_COLOR
+                )
+                screen.blit(score_text, (WIDTH - score_text.get_width() - 20, 18))
+
+                if game_over:
+                    msg = game_over_font.render("G A M E   O V E R", True, TEXT_COLOR)
+                    sub = font.render("Press SPACE or R to restart", True, TEXT_COLOR)
+                    screen.blit(msg, (WIDTH // 2 - msg.get_width() // 2, HEIGHT // 2 - 28))
+                    screen.blit(sub, (WIDTH // 2 - sub.get_width() // 2, HEIGHT // 2 + 8))
+
+                pygame.display.flip()
+                continue
+
+            # Restart game
+            break
+
+
+if __name__ == "__main__":
+    main()
